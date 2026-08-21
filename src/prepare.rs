@@ -3,15 +3,21 @@ use std::{cmp, num::NonZeroUsize};
 use crate::identify::match_capstones::CapStoneGroup;
 use crate::identify::Point;
 use lru::LruCache;
+use zeroize::Zeroize;
 
 /// An black-and-white image that can be mutated on search for QR codes
 ///
 /// During search for QR codes, some black zones will be recolored in
 /// 'different' shades of black. This is done to speed up the search and
 /// mitigate the impact of a huge zones.
+///
+/// The backing pixel buffer is overwritten with zeros on [`Drop`] and via
+/// [`PreparedImage::zeroize`]. Internal clones created during detection are
+/// wiped the same way when they go out of scope.
 pub struct PreparedImage<S> {
     buffer: S,
     cache: LruCache<u8, ColoredRegion>,
+    zeroize_fn: fn(&mut S),
 }
 
 impl<S> Clone for PreparedImage<S>
@@ -27,6 +33,7 @@ where
         PreparedImage {
             buffer: self.buffer.clone(),
             cache,
+            zeroize_fn: self.zeroize_fn,
         }
     }
 }
@@ -37,6 +44,19 @@ pub trait ImageBuffer {
 
     fn get_pixel(&self, x: usize, y: usize) -> u8;
     fn set_pixel(&mut self, x: usize, y: usize, val: u8);
+
+    /// Overwrite every pixel with `0`.
+    fn zeroize_buffer(&mut self) {
+        for y in 0..self.height() {
+            for x in 0..self.width() {
+                self.set_pixel(x, y, 0);
+            }
+        }
+    }
+}
+
+fn zeroize_image_buffer<S: ImageBuffer>(buf: &mut S) {
+    buf.zeroize_buffer();
 }
 
 #[cfg(feature = "img")]
@@ -88,6 +108,22 @@ impl ImageBuffer for BasicImageBuffer {
     fn set_pixel(&mut self, x: usize, y: usize, val: u8) {
         let w = self.width();
         self.pixels[(y * w) + x] = val
+    }
+
+    fn zeroize_buffer(&mut self) {
+        self.pixels.zeroize();
+    }
+}
+
+impl Zeroize for BasicImageBuffer {
+    fn zeroize(&mut self) {
+        self.pixels.zeroize();
+    }
+}
+
+impl Drop for BasicImageBuffer {
+    fn drop(&mut self) {
+        self.pixels.zeroize();
     }
 }
 
@@ -216,9 +252,12 @@ where
             }
         }
 
+        row_average.zeroize();
+
         PreparedImage {
             buffer: buf,
             cache: LruCache::new(NonZeroUsize::new(251).unwrap()),
+            zeroize_fn: zeroize_image_buffer::<S>,
         }
     }
 
@@ -314,7 +353,15 @@ where
         PreparedImage {
             buffer: buf,
             cache: LruCache::new(NonZeroUsize::new(251).unwrap()),
+            zeroize_fn: zeroize_image_buffer::<S>,
         }
+    }
+
+    /// Overwrite the backing pixel buffer with zeros.
+    ///
+    /// Also invoked automatically when the image is dropped.
+    pub fn zeroize(&mut self) {
+        (self.zeroize_fn)(&mut self.buffer);
     }
 
     /// Return the width of the image
@@ -497,6 +544,21 @@ where
     }
 }
 
+impl<S> Zeroize for PreparedImage<S>
+where
+    S: ImageBuffer,
+{
+    fn zeroize(&mut self) {
+        (self.zeroize_fn)(&mut self.buffer);
+    }
+}
+
+impl<S> Drop for PreparedImage<S> {
+    fn drop(&mut self) {
+        (self.zeroize_fn)(&mut self.buffer);
+    }
+}
+
 impl PreparedImage<BasicImageBuffer> {
     /// Given a function with binary output, generate a searchable image
     ///
@@ -568,6 +630,7 @@ mod tests {
         PreparedImage {
             buffer,
             cache: LruCache::new(NonZeroUsize::new(251).unwrap()),
+            zeroize_fn: zeroize_image_buffer::<BasicImageBuffer>,
         }
     }
 
@@ -673,6 +736,19 @@ mod tests {
                 } else {
                     assert_eq!(color, test_u.get_pixel_at(x, y));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn test_zeroize_clears_buffer() {
+        let mut img = img_from_array([[1, 0, 1], [0, 1, 0], [1, 0, 1]]);
+        assert_eq!(img.get_pixel_at(0, 0), PixelColor::Black);
+        assert_eq!(img.get_pixel_at(1, 1), PixelColor::Black);
+        img.zeroize();
+        for y in 0..3 {
+            for x in 0..3 {
+                assert_eq!(img.get_pixel_at(x, y), PixelColor::White);
             }
         }
     }

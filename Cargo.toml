@@ -1,15 +1,18 @@
 [package]
-name = "rqrr"
+name = "rqrr-zeroize"
 edition = "2021"
 version = "0.10.1"
-authors = ["WanzenBug <moritz@wanzenbug.xyz>"]
+authors = [
+    "WanzenBug <moritz@wanzenbug.xyz>",
+    "Michalis Molfetas <greekfetacheese@proton.me>",
+]
 license = "(MIT OR Apache-2.0) AND ISC"
-documentation = "https://docs.rs/rqrr/"
-repository = "https://github.com/WanzenBug/rqrr"
+documentation = "https://docs.rs/rqrr-zeroize/"
+repository = "https://github.com/greekfetacheese/rqrr-zeroize"
 readme = "./README.md"
-keywords = ["qrcode", "detection"]
+keywords = ["qrcode", "detection", "zeroize"]
 description = """
-Detect and read QR codes from any image source
+Fork of rqrr that zeroizes PreparedImage buffers. Detect and read QR codes from any image source.
 """
 categories = [
     "graphics",
@@ -22,6 +25,10 @@ include = [
     "/src/**/*.png",
 ]
 rust-version = "1.85.1"
+
+# Keep the rustc crate name as `rqrr` so this is a drop-in for `use rqrr::…`.
+[lib]
+name = "rqrr"
 
 [features]
 img = ["image"]
@@ -41,3 +48,4 @@ image = { version = ">= 0.24, <= 0.25", default-features = false, features = ["p
 g2p = "1.0"
 lru = "0.18"
 image = { version = ">= 0.24, <= 0.25", optional = true, default-features = false }
+zeroize = "1.9"
